@@ -28,6 +28,19 @@
 | Raspberry Pi 5 | Not yet tested |
 | Raspberry Pi Zero W | Not yet tested |
 
+> [!WARNING]
+> **Raspberry Pi 3 Model B: turn Bluetooth off unless you stream to it over Bluetooth.**
+> Its Wi‑Fi and Bluetooth share one 2.4 GHz radio and antenna, and IoTSound keeps Bluetooth
+> discoverable all the time, which takes airtime away from Wi‑Fi. In multiroom this shows up as
+> the Pi 3 cutting in and out while another speaker is the master (its logs show
+> `Time sync request failed: Connection timed out`). On that device in balenaCloud:
+>
+> 1. **Device configuration:** add `"disable-bt"` to `BALENA_HOST_CONFIG_dtoverlay`, keeping
+>    what is already there, for example `"vc4-kms-v3d,noaudio","disable-bt"`. The device reboots.
+> 2. **Device variables:** set `SOUND_DISABLE_BLUETOOTH` = `1` so the Bluetooth service stops instead of looking for an adapter.
+>
+> Ethernet, or a 5 GHz USB Wi‑Fi adapter, gets the Pi 3 off the crowded 2.4 GHz band altogether.
+
 We only have two devices. If you can test on Pi 5, Pi Zero, USB DAC, HDMI, AirPlay, Bluetooth, or a 3+ device setup, please comment on [issue #39](https://github.com/JaragonCR/iotsound/issues/39). Hardware loans welcome.
 
 ---
