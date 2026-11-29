@@ -76,7 +76,7 @@ Karaoke is shipped as a plugin under `plugins/karaoke/app`:
 
 - `karaoke`: Go audience/singer UI, `yt-dlp` downloader, and local playback controller on port 8080.
 
-Set `SOUND_DISABLE_KARAOKE` to disable the service. In local speaker mode, karaoke sends audio and mic loopback into `balena-sound.input` only while a song is actively playing; in stream mode, the browser decodes the MP4 directly.
+Set `SOUND_DISABLE_KARAOKE` to disable the service. In local speaker mode, karaoke sends backing audio into `balena-sound.input` and routes the live microphone loopback directly to the local hardware sink (`GET /audio/output-sink`, avoiding multiroom buffer delay) only while a song is actively playing; in stream mode, the browser decodes the MP4 directly.
 
 ## Development checklist
 

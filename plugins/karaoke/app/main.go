@@ -1316,10 +1316,11 @@ func ensureMicLoopback() error {
 	if err := applyMicGain(gain); err != nil {
 		return err
 	}
+	sink := micMonitorSink()
 	out, err := pactl(
 		"load-module", "module-loopback",
 		"source="+source,
-		"sink=balena-sound.input",
+		"sink="+sink,
 		"latency_msec=50",
 		"remix=true",
 		"sink_input_properties=media.name="+karaokeMicLoopbackName,
@@ -1328,8 +1329,28 @@ func ensureMicLoopback() error {
 	if err != nil {
 		return fmt.Errorf("load mic loopback failed: %s", strings.TrimSpace(string(out)))
 	}
-	logInfof("[mic] loopback on (%s @ %d%%)", source, gain)
+	logInfof("[mic] loopback on (%s -> %s @ %d%%)", source, sink, gain)
 	return nil
+}
+
+// micMonitorSink picks where the live mic is played. The local hardware sink skips the
+// multiroom (Snapcast) buffer, which delayed the mic by the full multiroom latency and sent
+// it to every room. Falls back to balena-sound.input if the supervisor can't be reached.
+func micMonitorSink() string {
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(soundSuper + "/audio/output-sink")
+	if err != nil {
+		logWarnf("[mic] output sink lookup failed, using balena-sound.input: %v", err)
+		return "balena-sound.input"
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	name := strings.Trim(strings.TrimSpace(string(b)), `"`)
+	if resp.StatusCode != http.StatusOK || name == "" || strings.ContainsAny(name, " \t\n") {
+		logWarnf("[mic] bad output sink %q (HTTP %d), using balena-sound.input", name, resp.StatusCode)
+		return "balena-sound.input"
+	}
+	return name
 }
 
 func disableMicLoopback() error {
@@ -1350,11 +1371,11 @@ func unloadKaraokeMicLoopbacksLocked() error {
 			continue
 		}
 		args := strings.Join(fields[2:], " ")
-		if !strings.Contains(args, "sink=balena-sound.input") || strings.Contains(args, ".monitor") {
+		if strings.Contains(args, ".monitor") {
 			continue
 		}
 		isKaraokeLoopback := strings.Contains(args, karaokeMicLoopbackName)
-		isLegacyKaraokeLoopback := strings.Contains(args, "latency_msec=50") && strings.Contains(args, "remix=true")
+		isLegacyKaraokeLoopback := strings.Contains(args, "sink=balena-sound.input") && strings.Contains(args, "latency_msec=50") && strings.Contains(args, "remix=true")
 		if !isKaraokeLoopback && !isLegacyKaraokeLoopback {
 			continue
 		}
