@@ -186,8 +186,20 @@ SNAPEOF
     fi
   }
 
-  is_active() {
-    curl -sf "$SOUND_SUPERVISOR/multiroom/active" 2>/dev/null | grep -q '"active":true'
+  # Returns "active", "inactive", or "unreachable" when sound-supervisor does not answer
+  # (e.g. while sound-supervisor restarts). Holding the current state on "unreachable"
+  # keeps pacat and the FIFO open so a supervisor restart never cuts an active stream.
+  supervisor_active_state() {
+    local body
+    if ! body=$(curl -sf -m 2 "$SOUND_SUPERVISOR/multiroom/active" 2>/dev/null); then
+      echo "unreachable"
+      return 0
+    fi
+    if printf '%s' "$body" | grep -q '"active":true'; then
+      echo "active"
+    else
+      echo "inactive"
+    fi
   }
 
   # True only when snapserver is actually accepting JSON-RPC on 1780. boost.asio leaves
@@ -245,22 +257,33 @@ SNAPEOF
         kill "$SNAPSERVER_PID" 2>/dev/null || true; exit 1
       fi
     fi
-    if is_active; then
-      # Hold the write-end while sourcing so a pacat crash/restart stays seamless.
-      hold_fifo
-      if [[ -z "$PACAT_PID" ]] || ! kill -0 "$PACAT_PID" 2>/dev/null; then
-        [[ -n "$PACAT_PID" ]] && echo "[pacat-watchdog] pacat exited — restarting"
-        start_pacat
-      fi
-    else
-      if [[ -n "$PACAT_PID" ]]; then
-        echo "[multiroom-server] Demoted — stopping pacat in place"
-        stop_pacat
-      fi
-      # Release the write-end after pacat is down so snapserver reads EOF and resets the
-      # stream — the next promote emits a fresh FLAC header instead of a wedged mid-stream.
-      release_fifo
-    fi
+    case "$(supervisor_active_state)" in
+      active)
+        # Hold the write-end while sourcing so a pacat crash/restart stays seamless.
+        hold_fifo
+        if [[ -z "$PACAT_PID" ]] || ! kill -0 "$PACAT_PID" 2>/dev/null; then
+          [[ -n "$PACAT_PID" ]] && echo "[pacat-watchdog] pacat exited — restarting"
+          start_pacat
+        fi
+        ;;
+      inactive)
+        if [[ -n "$PACAT_PID" ]]; then
+          echo "[multiroom-server] Demoted — stopping pacat in place"
+          stop_pacat
+        fi
+        # Release the write-end after pacat is down so snapserver reads EOF and resets the
+        # stream — the next promote emits a fresh FLAC header instead of a wedged mid-stream.
+        release_fifo
+        ;;
+      unreachable)
+        # Keep current state while sound-supervisor restarts; still recover pacat if it died
+        # while we were actively sourcing.
+        if [[ -n "$PACAT_PID" ]] && ! kill -0 "$PACAT_PID" 2>/dev/null; then
+          echo "[pacat-watchdog] pacat exited while supervisor unreachable — restarting"
+          start_pacat
+        fi
+        ;;
+    esac
     sleep "$POLL_S"
   done
 

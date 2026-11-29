@@ -42,7 +42,7 @@ Before scanning the entire repository, read these compact architecture documents
 5. **Single-Container Karaoke (`plugins/karaoke/app/`):**
    - Runs as a single Go container on port `8080` with `ffmpeg` and `yt-dlp` installed locally (with a background 24h `yt-dlp -U` self-updater).
    - Serves pre-downloaded MP4s via HTTP range requests at `/stream/current`.
-   - In `local` speaker mode, streams audio via `ffmpeg` to `balena-sound.input`, notifies `/internal/play` & `/internal/stop`, and loads a mic loopback (`source=<mic> sink=balena-sound.input`) **only while a song is actively playing**.
+   - In `local` speaker mode, streams backing audio via `ffmpeg` to `balena-sound.input`, notifies `/internal/play` & `/internal/stop`, and loads a low-latency mic loopback directly to the local hardware sink (`source=<mic> sink=<HW_SINK>` via `GET /audio/output-sink`, falling back to `balena-sound.input`) **only while a song is actively playing** so live vocals skip the Snapcast multiroom buffer.
 
 6. **Discovery has two paths:** mDNS (`_snapcast._tcp`) and a UDP heartbeat on port `1706` broadcast by the sourcing master every 10 s (`MasterBeacon.ts`). Both feed one master table keyed by master UUID. A master that goes quiet for ~35 s is checked over unicast (`GET /multiroom/active`) and only dropped if it says it stopped or misses 3 checks.
 

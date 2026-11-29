@@ -94,6 +94,16 @@
     </div>
   </div>
 
+  <div style="margin-bottom:20px" id="mic-block">
+    <label style="margin-bottom:8px">Mic volume  <span id="mic-label" style="color:var(--primary);font-weight:700">—</span>%</label>
+    <div class="row">
+      <span class="sub">0</span>
+      <input type="range" id="mic-slider" min="0" max="100" value="35" oninput="onMicChange(this.value)">
+      <span class="sub">100</span>
+    </div>
+    <div class="sub" style="margin-top:4px">Feedback squeal? Lower this or point the mic away from the speakers</div>
+  </div>
+
   <div>
     <label style="margin-bottom:8px">Audio output</label>
     <div class="row">
@@ -152,6 +162,15 @@ function load() {
 function loadLiveData() {
   fetch('/api/data').then(r=>r.json()).then(d=>{
     applyAudioMode(d.audio_mode || 'local');
+    if (Date.now() >= micHoldUntil) {
+      if (d.mic_gain !== undefined) {
+        document.getElementById('mic-slider').value = d.mic_gain;
+        document.getElementById('mic-label').textContent = d.mic_gain;
+      }
+      if (d.mic_available !== undefined) {
+        document.getElementById('mic-block').style.opacity = d.mic_available ? '1' : '.45';
+      }
+    }
     const nowCard = document.getElementById('now-card');
     if (d.now_playing) {
       nowCard.style.display = '';
@@ -286,6 +305,27 @@ load();
 loadVolume();
 loadLiveData();
 setInterval(loadLiveData, 2000);
+
+// ── Mic volume ───────────────────────────────────────────────────────────────
+let micTimer;
+let micHoldUntil = 0;
+function loadMicGain() {
+  fetch('/api/mic-gain').then(r=>r.json()).then(d=>{
+    const v = d.gain ?? 35;
+    document.getElementById('mic-slider').value = v;
+    document.getElementById('mic-label').textContent = v;
+    document.getElementById('mic-block').style.opacity = d.available ? '1' : '.45';
+  }).catch(()=>{});
+}
+function onMicChange(v) {
+  micHoldUntil = Date.now() + 1500;
+  document.getElementById('mic-label').textContent = v;
+  clearTimeout(micTimer);
+  micTimer = setTimeout(()=>{
+    fetch('/api/mic-gain',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({gain:parseInt(v)})});
+  }, 200);
+}
+loadMicGain();
 </script>
 </body>
 </html>
