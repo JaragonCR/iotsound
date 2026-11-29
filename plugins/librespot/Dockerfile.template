@@ -23,7 +23,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # fix. Reproducibility is traded for always-current DJ/Spotify compatibility (same
 # rationale as the unpinned yt-dlp in the karaoke container).
 ARG GO_LIBRESPOT_CACHEBUST=2026-11-11
-RUN git clone --depth 1 https://github.com/devgianlu/go-librespot.git /go-librespot
+RUN git clone --depth 1 https://github.com/devgianlu/go-librespot.git /go-librespot \
+  && git -C /go-librespot rev-parse HEAD > /go-librespot.commit
 WORKDIR /go-librespot
 RUN go mod download
 RUN go build -v -o /daemon ./cmd/daemon
@@ -56,6 +57,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ENV PULSE_SERVER=tcp:127.0.0.1:4317
 
 COPY --from=builder /daemon /usr/src/daemon
+# go-librespot is GPL-3.0: ship its license and the exact upstream commit this binary was built from.
+COPY --from=builder /go-librespot/LICENSE /usr/share/doc/go-librespot/LICENSE
+COPY --from=builder /go-librespot.commit /usr/share/doc/go-librespot/COMMIT
 COPY start.sh soloist-engine.sh /usr/src/
 
 WORKDIR /usr/src/

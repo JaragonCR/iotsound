@@ -64,6 +64,11 @@ How IoTSound handles it:
   seconds and restarts Soloist when it is sending audio without being the active device.
 - Soloist receives the key as a command-line argument, so it is visible in the process
   list on the device.
+- `go-librespot` is licensed under GPL-3.0 and runs as a standalone process. Spotify Soloist
+  is proprietary software owned by Spotify AB and is never shipped in IoTSound images; it is
+  downloaded at runtime only when you supply your own `SOLOIST_API_KEY`. Spotify, Spotify
+  Connect and Spotify Soloist are trademarks of Spotify AB, which does not endorse or sponsor
+  IoTSound.
 
 ### Karaoke
 
