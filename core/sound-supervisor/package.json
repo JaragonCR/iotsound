@@ -14,7 +14,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "axios": "^1.23.0",
-    "balena-sdk": "^23.2.32",
+    "balena-sdk": "^23.4.2",
     "express": "^5.3.0"
   },
   "devDependencies": {
