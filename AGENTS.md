@@ -53,7 +53,7 @@ flowchart LR
 ## 3. Core Invariants (Do Not Break)
 
 1. **`audio` (`core/audio/`):**
-   - Runs PipeWire + WirePlumber on Alpine 3.24 and exposes `pipewire-pulse` on `tcp:localhost:4317`. The port is published on host loopback only: host-network services use `127.0.0.1:4317`, bridge services use `audio:4317`, and it must stay unreachable from the LAN.
+   - Runs PipeWire + WirePlumber on Alpine 3.25 and exposes `pipewire-pulse` on `tcp:localhost:4317`. The port is published on host loopback only: host-network services use `127.0.0.1:4317`, bridge services use `audio:4317`, and it must stay unreachable from the LAN.
    - Creates three virtual null sinks in `balena-sound.pa`: `balena-sound.input` (default sink for all plugins), `snapcast` (multiroom capture sink), and `balena-sound.output` (used only for `disabled` standalone and `SOLO` fallback).
    - Detects sink-inputs on `balena-sound.input` via a `pactl subscribe` bash loop in `core/audio/start.sh` (Phase 10) and posts `/internal/play` and `/internal/stop` to `sound-supervisor`.
    - Keep `AUDIO_OUTPUT=AUTO` by default; `start.sh` and `PulseAudioWrapper.getHardwareSink()` support `AUTO`, 1-based index (`1`, `2`), or sink substring matching.
