@@ -199,7 +199,7 @@ func ytdlpUpdateWorker() {
 		logInfof("[yt-dlp] running daily upgrade check...")
 		cmd := exec.Command(
 			"pip3", "install", "--no-cache-dir", "--disable-pip-version-check",
-			"--root-user-action=ignore", "--break-system-packages", "--upgrade", "-q", "yt-dlp",
+			"--root-user-action=ignore", "--break-system-packages", "--upgrade", "-q", "yt-dlp[default]",
 		)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			logWarnf("[yt-dlp] upgrade failed: %v (%s)", err, strings.TrimSpace(string(out)))
@@ -919,7 +919,9 @@ func downloadWorker() {
 		outTmpl := filepath.Join(downloadPath, "%(title)s.%(ext)s")
 		args := []string{
 			"--newline", "--no-playlist",
-			"-f", fmt.Sprintf("best[height<=%s]/bestvideo[height<=%s]+bestaudio/best", quality, quality),
+			// Separate streams first: YouTube's pre-merged files are 360p with ~48-96 kbps audio.
+			// H.264 + AAC plays natively in every browser, iOS included.
+			"-f", fmt.Sprintf("bestvideo[height<=%[1]s][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<=%[1]s]+bestaudio/best[height<=%[1]s]/best", quality),
 			"--js-runtimes", "node",
 			"-o", outTmpl,
 			"--print", "after_move:filepath",
@@ -932,9 +934,11 @@ func downloadWorker() {
 
 		cmd := exec.Command("yt-dlp", args...)
 		stdout, _ := cmd.StdoutPipe()
-		stderr, _ := cmd.StderrPipe()
-		go io.Copy(io.Discard, stderr)
-		cmd.Start()
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Start(); err != nil {
+			logErrorf("[download] yt-dlp start failed: %v", err)
+		}
 
 		// Read line by line. Reading raw chunks could deliver the last progress line and the
 		// final file path in one read (path ignored → good download marked failed) or split
@@ -977,7 +981,11 @@ func downloadWorker() {
 			}
 		} else {
 			db.Exec(`UPDATE jobs SET status='failed' WHERE id=?`, id)
-			logErrorf("[download] failed: %s", url)
+			msg := strings.TrimSpace(stderr.String())
+			if len(msg) > 2000 {
+				msg = msg[len(msg)-2000:]
+			}
+			logErrorf("[download] failed: %s: %s", url, msg)
 		}
 	}
 }
@@ -1189,7 +1197,8 @@ func makePipeWireCmd(filename string, semitones int, pitch float64, startMs, syn
 		args = append(args, "-ss", fmt.Sprintf("%.3f", float64(seekMs)/1000))
 	}
 	args = append(args, "-i", filename, "-vn")
-	filters := []string{}
+	// Loud lossy tracks decode above 0 dBFS; leave headroom so they do not clip.
+	filters := []string{"volume=-3dB"}
 	if semitones != 0 {
 		filters = append(filters, fmt.Sprintf("rubberband=pitch=%f", pitch))
 	}

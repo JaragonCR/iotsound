@@ -6,6 +6,9 @@ RUN go mod download
 COPY . .
 RUN go build -o karaoke .
 
+# Debian trixie ships Node 20; yt-dlp needs Node 22+ to solve YouTube's JS challenges.
+FROM node:26-trixie-slim AS node
+
 FROM debian:trixie-slim
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -15,11 +18,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     fonts-dejavu-core \
     qrencode \
-    nodejs \
+    libatomic1 \
+    libstdc++6 \
     python3 \
     python3-pip \
-    && pip3 install --no-cache-dir --disable-pip-version-check --root-user-action=ignore --break-system-packages yt-dlp \
+    && pip3 install --no-cache-dir --disable-pip-version-check --root-user-action=ignore --break-system-packages 'yt-dlp[default]' \
     && rm -rf /var/lib/apt/lists/*
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
 WORKDIR /app
 COPY --from=builder /build/karaoke .
