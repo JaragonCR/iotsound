@@ -85,13 +85,17 @@ credentials:
 EOF
 
 if [[ "$AUTH_TYPE" == "spotify_token" ]]; then
+  SAFE_SPOTIFY_USERNAME=$(printf '%s' "$SOUND_SPOTIFY_USERNAME" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g')
+  SAFE_SPOTIFY_PASSWORD=$(printf '%s' "$SOUND_SPOTIFY_PASSWORD" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g')
   cat >> "$CONFIG_PATH" <<EOF
   spotify_token:
-    username: "$SOUND_SPOTIFY_USERNAME"
-    access_token: "$SOUND_SPOTIFY_PASSWORD"
+    username: "$SAFE_SPOTIFY_USERNAME"
+    access_token: "$SAFE_SPOTIFY_PASSWORD"
 EOF
 fi
+chmod 600 "$CONFIG_PATH" 2>/dev/null || true
 
+echo "[librespot] go-librespot (GPL-3.0) built from devgianlu/go-librespot@$(cat /usr/share/doc/go-librespot/COMMIT 2>/dev/null || echo unknown)"
 echo "Generated config:"
 sed 's/^\( *access_token:\).*/\1 "<redacted>"/' "$CONFIG_PATH"
 

@@ -64,6 +64,11 @@ How IoTSound handles it:
   seconds and restarts Soloist when it is sending audio without being the active device.
 - Soloist receives the key as a command-line argument, so it is visible in the process
   list on the device.
+- `go-librespot` is licensed under GPL-3.0 and runs as a standalone process. Spotify Soloist
+  is proprietary software owned by Spotify AB and is never shipped in IoTSound images; it is
+  downloaded at runtime only when you supply your own `SOLOIST_API_KEY`. Spotify, Spotify
+  Connect and Spotify Soloist are trademarks of Spotify AB, which does not endorse or sponsor
+  IoTSound.
 
 ### Karaoke
 
@@ -71,7 +76,7 @@ Karaoke is shipped as a plugin under `plugins/karaoke/app`:
 
 - `karaoke`: Go audience/singer UI, `yt-dlp` downloader, and local playback controller on port 8080.
 
-Set `SOUND_DISABLE_KARAOKE` to disable the service. In local speaker mode, karaoke sends audio and mic loopback into `balena-sound.input` only while a song is actively playing; in stream mode, the browser decodes the MP4 directly.
+Set `SOUND_DISABLE_KARAOKE` to disable the service. In local speaker mode, karaoke sends backing audio into `balena-sound.input` and routes the live microphone loopback directly to the local hardware sink (`GET /audio/output-sink`, avoiding multiroom buffer delay) only while a song is actively playing; in stream mode, the browser decodes the MP4 directly.
 
 ## Development checklist
 

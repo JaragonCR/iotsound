@@ -281,5 +281,8 @@ If you're having any problem, please [raise an issue](https://github.com/Jaragon
 ## Credits
 
 - Original project by [Balena](https://www.balena.io/)
-- go-librespot by [devgianlu](https://github.com/devgianlu/go-librespot)
+- go-librespot by [devgianlu](https://github.com/devgianlu/go-librespot), GPL-3.0. Built from upstream source inside the Spotify container; not modified or linked with IoTSound code.
+- Spotify Soloist is Spotify's proprietary software. IoTSound does not include or redistribute it; each device downloads it from Spotify at runtime only when the owner configures their own API key.
 - Maintained by [@JaragonCR](https://github.com/JaragonCR)
+
+Spotify, Spotify Connect and Spotify Soloist are trademarks of Spotify AB. AirPlay is a trademark of Apple Inc. IoTSound is not affiliated with or endorsed by Spotify, Apple or balena.

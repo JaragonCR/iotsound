@@ -74,6 +74,7 @@ soloist_prepare_cache() {
 LIBRESPOT_BIN="${LIBRESPOT_BIN:-/usr/src/daemon}"
 ENGINE_CHILD=""
 WATCHER_PID=""
+GUARD_PID=""
 
 slog() { echo "[spotify] $*"; }
 
@@ -136,15 +137,18 @@ soloist_url() {
 }
 
 soloist_remote_etag() {
-  curl -fsSI -m 20 "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "etag:" { print $2; exit }'
+  curl -fsSI --connect-timeout 10 -m 15 "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "etag:" { print $2; exit }'
 }
 
 # Make sure a Soloist binary is installed and current. "$1" = force re-downloads even if the
 # CDN copy looks unchanged (used after "build expired"). Returns 0 if a usable binary exists.
+# Timeouts (15s HEAD + 90s GET = 105s max) stay well under half of SOLOIST_FAIL_WINDOW_S (300s)
+# so 3 consecutive failed installs (2 * 105s + 10s sleep = 220s <= 300s) always trigger fallback.
 soloist_install() {
   local force="$1" url remote local_etag tmp version
   url=$(soloist_url) || { slog "Soloist has no build for this CPU architecture"; return 1; }
   mkdir -p "$SOLOIST_DIR/bin" "$SOLOIST_DIR/data"
+  chmod 700 "$SOLOIST_DIR" "$SOLOIST_DIR/data" 2>/dev/null || true
 
   remote=$(soloist_remote_etag "$url")
   local_etag=$(cat "$SOLOIST_ETAG_FILE" 2>/dev/null || true)
@@ -157,7 +161,7 @@ soloist_install() {
   fi
 
   tmp=$(mktemp -d "$SOLOIST_DIR/download.XXXXXX") || return 1
-  if ! curl -fsSL -m 600 -o "$tmp/soloist.tar.gz" "$url"; then
+  if ! curl -fsSL --connect-timeout 15 -m 90 -o "$tmp/soloist.tar.gz" "$url"; then
     slog "Soloist download failed ($url)"
     rm -rf "$tmp"
     [ -x "$SOLOIST_BIN" ]
@@ -210,6 +214,8 @@ soloist_update_watcher() {
 stop_children() {
   [ -n "$WATCHER_PID" ] && kill "$WATCHER_PID" 2>/dev/null
   WATCHER_PID=""
+  [ -n "$GUARD_PID" ] && kill "$GUARD_PID" 2>/dev/null
+  GUARD_PID=""
   if [ -n "$ENGINE_CHILD" ] && kill -0 "$ENGINE_CHILD" 2>/dev/null; then
     kill -TERM "$ENGINE_CHILD" 2>/dev/null
     wait "$ENGINE_CHILD" 2>/dev/null
@@ -226,7 +232,7 @@ run_soloist_supervised() {
     if [ "$SECONDS" -ge "$fallback_until" ]; then
       # ---- Soloist ----
       code=1
-      start=$SECONDS
+      duration=0
       if soloist_install; then
         soloist_prepare_cache
         local args=(-n "$SOUND_DEVICE_NAME" -k "$SOLOIST_API_KEY"
@@ -236,6 +242,7 @@ run_soloist_supervised() {
         # Local control API, loopback only by default. The inactive guard below needs it.
         args+=(-w "${SOUND_SPOTIFY_SOLOIST_WS:-127.0.0.1:0}")
         slog "Starting Soloist as \"$SOUND_DEVICE_NAME\" (initial volume $SOUND_SPOTIFY_INITIAL_VOLUME)"
+        start=$SECONDS
         "$SOLOIST_BIN" "${args[@]}" &
         ENGINE_CHILD=$!
         soloist_update_watcher "$ENGINE_CHILD" &
@@ -247,8 +254,8 @@ run_soloist_supervised() {
         ENGINE_CHILD=""
         kill "$WATCHER_PID" 2>/dev/null; WATCHER_PID=""
         kill "$GUARD_PID" 2>/dev/null; GUARD_PID=""
+        duration=$((SECONDS - start))
       fi
-      duration=$((SECONDS - start))
 
       if [ -f "$SOLOIST_UPDATE_FLAG" ]; then
         rm -f "$SOLOIST_UPDATE_FLAG"

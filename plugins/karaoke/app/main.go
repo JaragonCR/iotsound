@@ -199,7 +199,7 @@ func ytdlpUpdateWorker() {
 		logInfof("[yt-dlp] running daily upgrade check...")
 		cmd := exec.Command(
 			"pip3", "install", "--no-cache-dir", "--disable-pip-version-check",
-			"--root-user-action=ignore", "--break-system-packages", "--upgrade", "-q", "yt-dlp",
+			"--root-user-action=ignore", "--break-system-packages", "--upgrade", "-q", "yt-dlp[default]",
 		)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			logWarnf("[yt-dlp] upgrade failed: %v (%s)", err, strings.TrimSpace(string(out)))
@@ -445,8 +445,9 @@ func handleAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Dedup warning: same yt_id already in active queue from any singer
-	if ytID != "" {
+	// Dedup warning: same yt_id already in active queue from any singer.
+	// force=1 is sent once the user confirms "Add anyway".
+	if ytID != "" && r.FormValue("force") != "1" {
 		var dupTitle, dupSinger string
 		if db.QueryRow(`SELECT title, singer FROM jobs WHERE yt_id=? AND status IN ('pending','downloading','ready') LIMIT 1`, ytID).
 			Scan(&dupTitle, &dupSinger) == nil {
@@ -919,7 +920,9 @@ func downloadWorker() {
 		outTmpl := filepath.Join(downloadPath, "%(title)s.%(ext)s")
 		args := []string{
 			"--newline", "--no-playlist",
-			"-f", fmt.Sprintf("best[height<=%s]/bestvideo[height<=%s]+bestaudio/best", quality, quality),
+			// Separate streams first: YouTube's pre-merged files are 360p with ~48-96 kbps audio.
+			// H.264 + AAC plays natively in every browser, iOS included.
+			"-f", fmt.Sprintf("bestvideo[height<=%[1]s][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<=%[1]s]+bestaudio/best[height<=%[1]s]/best", quality),
 			"--js-runtimes", "node",
 			"-o", outTmpl,
 			"--print", "after_move:filepath",
@@ -932,9 +935,11 @@ func downloadWorker() {
 
 		cmd := exec.Command("yt-dlp", args...)
 		stdout, _ := cmd.StdoutPipe()
-		stderr, _ := cmd.StderrPipe()
-		go io.Copy(io.Discard, stderr)
-		cmd.Start()
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Start(); err != nil {
+			logErrorf("[download] yt-dlp start failed: %v", err)
+		}
 
 		// Read line by line. Reading raw chunks could deliver the last progress line and the
 		// final file path in one read (path ignored → good download marked failed) or split
@@ -977,7 +982,11 @@ func downloadWorker() {
 			}
 		} else {
 			db.Exec(`UPDATE jobs SET status='failed' WHERE id=?`, id)
-			logErrorf("[download] failed: %s", url)
+			msg := strings.TrimSpace(stderr.String())
+			if len(msg) > 2000 {
+				msg = msg[len(msg)-2000:]
+			}
+			logErrorf("[download] failed: %s: %s", url, msg)
 		}
 	}
 }
@@ -1189,7 +1198,8 @@ func makePipeWireCmd(filename string, semitones int, pitch float64, startMs, syn
 		args = append(args, "-ss", fmt.Sprintf("%.3f", float64(seekMs)/1000))
 	}
 	args = append(args, "-i", filename, "-vn")
-	filters := []string{}
+	// Loud lossy tracks decode above 0 dBFS; leave headroom so they do not clip.
+	filters := []string{"volume=-3dB"}
 	if semitones != 0 {
 		filters = append(filters, fmt.Sprintf("rubberband=pitch=%f", pitch))
 	}
@@ -1316,10 +1326,11 @@ func ensureMicLoopback() error {
 	if err := applyMicGain(gain); err != nil {
 		return err
 	}
+	sink := micMonitorSink()
 	out, err := pactl(
 		"load-module", "module-loopback",
 		"source="+source,
-		"sink=balena-sound.input",
+		"sink="+sink,
 		"latency_msec=50",
 		"remix=true",
 		"sink_input_properties=media.name="+karaokeMicLoopbackName,
@@ -1328,8 +1339,28 @@ func ensureMicLoopback() error {
 	if err != nil {
 		return fmt.Errorf("load mic loopback failed: %s", strings.TrimSpace(string(out)))
 	}
-	logInfof("[mic] loopback on (%s @ %d%%)", source, gain)
+	logInfof("[mic] loopback on (%s -> %s @ %d%%)", source, sink, gain)
 	return nil
+}
+
+// micMonitorSink picks where the live mic is played. The local hardware sink skips the
+// multiroom (Snapcast) buffer, which delayed the mic by the full multiroom latency and sent
+// it to every room. Falls back to balena-sound.input if the supervisor can't be reached.
+func micMonitorSink() string {
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(soundSuper + "/audio/output-sink")
+	if err != nil {
+		logWarnf("[mic] output sink lookup failed, using balena-sound.input: %v", err)
+		return "balena-sound.input"
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	name := strings.Trim(strings.TrimSpace(string(b)), `"`)
+	if resp.StatusCode != http.StatusOK || name == "" || strings.ContainsAny(name, " \t\n") {
+		logWarnf("[mic] bad output sink %q (HTTP %d), using balena-sound.input", name, resp.StatusCode)
+		return "balena-sound.input"
+	}
+	return name
 }
 
 func disableMicLoopback() error {
@@ -1350,11 +1381,11 @@ func unloadKaraokeMicLoopbacksLocked() error {
 			continue
 		}
 		args := strings.Join(fields[2:], " ")
-		if !strings.Contains(args, "sink=balena-sound.input") || strings.Contains(args, ".monitor") {
+		if strings.Contains(args, ".monitor") {
 			continue
 		}
 		isKaraokeLoopback := strings.Contains(args, karaokeMicLoopbackName)
-		isLegacyKaraokeLoopback := strings.Contains(args, "latency_msec=50") && strings.Contains(args, "remix=true")
+		isLegacyKaraokeLoopback := strings.Contains(args, "sink=balena-sound.input") && strings.Contains(args, "latency_msec=50") && strings.Contains(args, "remix=true")
 		if !isKaraokeLoopback && !isLegacyKaraokeLoopback {
 			continue
 		}

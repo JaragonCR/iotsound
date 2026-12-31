@@ -355,20 +355,52 @@ function doSearch() {
           <div class="truncate" style="font-weight:600">${esc(r.title)}</div>
           <div class="sub">${esc(r.uploader)} · ${r.duration}</div>
         </div>
-        <button onclick="addSong(${jsq(r.id)},${jsq(r.title)},${jsq(r.thumb)},${jsq(r.url)},${jsq(r.duration)})">Queue</button>
+        <button onclick="queueResult(this,${jsq(r.id)},${jsq(r.title)},${jsq(r.thumb)},${jsq(r.url)},${jsq(r.duration)})">Queue</button>
       </div>`).join('');
   });
 }
 
 // ── Actions ───────────────────────────────────────────────────────────────────
+// ── Queueing ──────────────────────────────────────────────────────────────────
+// Songs with an /add request in flight, so a double tap cannot queue one twice.
+const adding = new Set();
+// Resolves true if the song was queued, false if the user backed out or it was refused.
+function postAdd(fields) {
+  if (adding.has(fields.yt_id)) return Promise.resolve(false);
+  adding.add(fields.yt_id);
+  const send = force => fetch('/add',{method:'POST',body:new URLSearchParams(force ? {...fields, force:'1'} : fields)})
+    .then(r=> r.ok ? r.json() : r.text().then(t=>Promise.reject(new Error(t.trim()))));
+  return send(false).then(d=>{
+    if (d.status !== 'duplicate_warning') return true;
+    if (!confirm(`"${d.title}" is already queued by ${d.queued_by}. Add anyway?`)) return false;
+    return send(true).then(()=>true);
+  }).catch(e=>{ alert('Could not queue song: ' + (e.message || 'no connection')); return false; })
+    .finally(()=>adding.delete(fields.yt_id));
+}
+
 function addSong(ytID, title, thumb, url='', duration='') {
   const u = url || 'https://www.youtube.com/watch?v=' + ytID;
-  const body = new URLSearchParams({singer: singerName, yt_id: ytID, url: u, title, thumbnail: thumb, duration});
-  fetch('/add',{method:'POST',body}).then(r=>r.json()).then(d=>{
-    if (d.status === 'duplicate_warning') {
-      if (!confirm(`"${d.title}" is already queued by ${d.queued_by}. Add anyway?`)) return;
+  return postAdd({singer: singerName, yt_id: ytID, url: u, title, thumbnail: thumb, duration}).then(ok=>{
+    if (ok) fetchData();
+    return ok;
+  });
+}
+
+// Queue from the search list: lock the list while adding, then clear the search.
+function queueResult(btn, ytID, title, thumb, url, duration) {
+  const box = document.getElementById('search-results');
+  const buttons = box.querySelectorAll('button');
+  buttons.forEach(b=>b.disabled = true);
+  btn.textContent = 'Adding…';
+  addSong(ytID, title, thumb, url, duration).then(ok=>{
+    if (!btn.isConnected) return; // a newer search replaced this list
+    if (ok) {
+      document.getElementById('search-input').value = '';
+      box.innerHTML = `<div class="sub">✓ Queued: ${esc(title)}</div>`;
+    } else {
+      buttons.forEach(b=>b.disabled = false);
+      btn.textContent = 'Queue';
     }
-    fetchData();
   });
 }
 

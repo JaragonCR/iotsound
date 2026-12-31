@@ -146,7 +146,7 @@ not the latency offset.
 
 | Sink | Purpose |
 |---|---|
-| `balena-sound.input` | Plugin capture point — all sources write here |
+| `balena-sound.input` | Plugin capture point — all sources write backing audio here (live karaoke mic monitoring bypasses it directly to the local hardware sink so singers do not hear the Snapcast buffer delay) |
 | `snapcast` | Multiroom capture — a `module-loopback` feeds it from `balena-sound.input.monitor` |
 | `balena-sound.output` | Output point for standalone (`disabled`) and SOLO only; multiroom snapclients bypass it |
 

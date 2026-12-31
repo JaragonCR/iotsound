@@ -39,7 +39,8 @@
       "kind": "base image",
       "pin": "node:(\\d+)-trixie-slim",
       "where": [
-        "core/sound-supervisor/Dockerfile.template"
+        "core/sound-supervisor/Dockerfile.template",
+        "plugins/karaoke/app/Dockerfile.template"
       ],
       "upstream": {
         "type": "dockerhub",

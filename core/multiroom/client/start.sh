@@ -115,7 +115,11 @@ while true; do
 
   while [[ -n "$SNAPCLIENT_PID" ]] && kill -0 "$SNAPCLIENT_PID" 2>/dev/null; do
     sleep 5
-    NEW_SERVER=$(curl -sf "$SOUND_SUPERVISOR/multiroom/master" 2>/dev/null || true)
+    if ! NEW_SERVER=$(curl -sf -m 3 "$SOUND_SUPERVISOR/multiroom/master" 2>/dev/null); then
+      # sound-supervisor is restarting or momentarily unreachable: keep playing on the
+      # current target rather than mistaking a failed HTTP poll for an empty master.
+      continue
+    fi
     if [[ "$NEW_SERVER" != "$SNAPSERVER" ]]; then
       echo "[snapclient] Target changed: '$SNAPSERVER' → '${NEW_SERVER:-<none>}' — stopping snapclient"
       kill "$SNAPCLIENT_PID" 2>/dev/null || true
