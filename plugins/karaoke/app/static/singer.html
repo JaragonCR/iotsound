@@ -268,10 +268,26 @@ function applyAudioMode(mode) {
   document.getElementById('mode-stream').classList.toggle('active', mode === 'stream');
 }
 
+// ── Queueing ──────────────────────────────────────────────────────────────────
+// Songs with an /add request in flight, so a double tap cannot queue one twice.
+const adding = new Set();
+// Resolves true if the song was queued, false if the user backed out or it was refused.
+function postAdd(fields) {
+  if (adding.has(fields.yt_id)) return Promise.resolve(false);
+  adding.add(fields.yt_id);
+  const send = force => fetch('/add',{method:'POST',body:new URLSearchParams(force ? {...fields, force:'1'} : fields)})
+    .then(r=> r.ok ? r.json() : r.text().then(t=>Promise.reject(new Error(t.trim()))));
+  return send(false).then(d=>{
+    if (d.status !== 'duplicate_warning') return true;
+    if (!confirm(`"${d.title}" is already queued by ${d.queued_by}. Add anyway?`)) return false;
+    return send(true).then(()=>true);
+  }).catch(e=>{ alert('Could not queue song: ' + (e.message || 'no connection')); return false; })
+    .finally(()=>adding.delete(fields.yt_id));
+}
+
 function queueSong(ytID, title, thumb) {
-  const body = new URLSearchParams({singer: name, yt_id: ytID,
-    url: 'https://www.youtube.com/watch?v='+ytID, title, thumbnail: thumb});
-  fetch('/add',{method:'POST',body}).then(()=>alert('Added to queue!'));
+  postAdd({singer: name, yt_id: ytID, url: 'https://www.youtube.com/watch?v='+ytID, title, thumbnail: thumb})
+    .then(ok=>{ if (ok) alert('Added to queue!'); });
 }
 
 function toggleFav(ytID, title, thumb) {

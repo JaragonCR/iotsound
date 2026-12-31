@@ -445,8 +445,9 @@ func handleAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Dedup warning: same yt_id already in active queue from any singer
-	if ytID != "" {
+	// Dedup warning: same yt_id already in active queue from any singer.
+	// force=1 is sent once the user confirms "Add anyway".
+	if ytID != "" && r.FormValue("force") != "1" {
 		var dupTitle, dupSinger string
 		if db.QueryRow(`SELECT title, singer FROM jobs WHERE yt_id=? AND status IN ('pending','downloading','ready') LIMIT 1`, ytID).
 			Scan(&dupTitle, &dupSinger) == nil {
