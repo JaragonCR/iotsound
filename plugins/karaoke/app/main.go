@@ -174,6 +174,7 @@ func main() {
 
 	go downloadWorker()
 	go playerWorker()
+	go primeWorker()
 	go ytdlpUpdateWorker()
 
 	mux := http.NewServeMux()
@@ -1025,6 +1026,8 @@ func playerWorker() {
 
 		// Lock this job — no more key changes
 		db.Exec(`UPDATE jobs SET status='playing', locked=1 WHERE id=?`, id)
+
+		stopPrime()
 
 		stateMu.Lock()
 		playerState = "playing"

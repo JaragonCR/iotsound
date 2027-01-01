@@ -64,3 +64,19 @@ func TestFindOffsetRejectsOtherAudio(t *testing.T) {
 		}
 	}
 }
+
+func TestSinkInUse(t *testing.T) {
+	sinks := "52\thw\tPipeWire\ts32le 2ch 48000Hz\tRUNNING\n82\tbalena-sound.input\tPipeWire\tfloat32le 2ch 48000Hz\tIDLE\n"
+	for inputs, want := range map[string]bool{
+		"":                                  false,
+		"90\t52\t12\tPipeWire\tfloat32le\n": false, // snapclient on the hardware sink
+		"91\t82\t13\tPipeWire\tfloat32le\n": true,
+	} {
+		if got := sinkInUse(sinks, inputs, "balena-sound.input"); got != want {
+			t.Errorf("inputs %q: got %v", inputs, got)
+		}
+	}
+	if !sinkInUse("", "", "balena-sound.input") {
+		t.Error("a missing sink must not count as idle")
+	}
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -8,8 +9,12 @@ import (
 	"io"
 	"math"
 	"math/cmplx"
+	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -35,6 +40,8 @@ const (
 	syncTrimKey       = "sync_trim_ms"
 	syncTrimLimitMs   = 5000
 	syncTrimRoundToMs = 10
+	primeCaptureSec   = 4
+	primeLevel        = 0.002 // about -54 dBFS: clear in the digital monitor, lost in the room
 )
 
 var (
@@ -76,7 +83,7 @@ func runAutoSync(ctx context.Context, filename string, songStart time.Time, pitc
 		case <-time.After(wait):
 		}
 		wait = syncAttemptPause
-		delay, score, err := measureDelay(ctx, filename, songStart, pitch)
+		delay, score, err := measureDelay(ctx, filename, songStart, pitch, syncCaptureSec)
 		if ctx.Err() != nil {
 			return
 		}
@@ -95,19 +102,162 @@ func runAutoSync(ctx context.Context, filename string, songStart time.Time, pitc
 	logWarnf("[sync] could not measure the speaker delay, keeping %d ms", autoDelay())
 }
 
-func measureDelay(ctx context.Context, filename string, songStart time.Time, pitch float64) (int, float64, error) {
+// ── Calibration at start-up ──────────────────────────────────────────────────
+
+var (
+	primeMu     sync.Mutex
+	primeCancel context.CancelFunc // set while calibrating
+	primeDone   chan struct{}
+)
+
+// primeWorker measures the delay once after every start, so the first singer already has the
+// right value. Settings that change the delay restart the services, so a start is also when
+// the stored value may be out of date.
+func primeWorker() {
+	time.Sleep(20 * time.Second) // let the audio and multiroom services settle
+	for attempt := 1; attempt <= 60; attempt++ {
+		if speakersIdle() {
+			delay, err := prime()
+			if err == nil {
+				logInfof("[sync] calibrated: speakers are %d ms behind", delay)
+				return
+			}
+			logDebugf("[sync] calibration attempt %d: %v", attempt, err)
+		}
+		time.Sleep(30 * time.Second)
+	}
+	logWarnf("[sync] never found a quiet moment to calibrate, the first song will")
+}
+
+// speakersIdle is true when neither this device nor its group is playing anything.
+func speakersIdle() bool {
+	stateMu.Lock()
+	idle := playerState == "idle"
+	stateMu.Unlock()
+	if !idle {
+		return false
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(soundSuper + "/multiroom/master")
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	master, err := io.ReadAll(io.LimitReader(resp.Body, 256))
+	if err != nil || resp.StatusCode != http.StatusOK || len(bytes.TrimSpace(master)) > 0 {
+		return false // another speaker may be playing to the group
+	}
+	sinks, err := exec.Command("pactl", "list", "short", "sinks").Output()
+	if err != nil {
+		return false
+	}
+	inputs, err := exec.Command("pactl", "list", "short", "sink-inputs").Output()
+	if err != nil {
+		return false
+	}
+	return !sinkInUse(string(sinks), string(inputs), "balena-sound.input")
+}
+
+// sinkInUse reads the tab separated `pactl list short` tables.
+func sinkInUse(sinks, inputs, name string) bool {
+	id := ""
+	for _, line := range strings.Split(sinks, "\n") {
+		if f := strings.Fields(line); len(f) > 1 && f[1] == name {
+			id = f[0]
+		}
+	}
+	if id == "" {
+		return true // the audio service is not ready
+	}
+	for _, line := range strings.Split(inputs, "\n") {
+		if f := strings.Fields(line); len(f) > 1 && f[1] == id {
+			return true
+		}
+	}
+	return false
+}
+
+// prime plays noise too quiet to hear through the same path as a song and measures it.
+func prime() (int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	done := make(chan struct{})
+	primeMu.Lock()
+	primeCancel, primeDone = cancel, done
+	primeMu.Unlock()
+	defer func() {
+		cancel()
+		primeMu.Lock()
+		primeCancel = nil
+		primeMu.Unlock()
+		close(done)
+	}()
+
+	noise := filepath.Join(dataPath, "calibration.wav")
+	if out, err := exec.CommandContext(ctx, "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-nostdin",
+		"-f", "lavfi", "-i", fmt.Sprintf("anoisesrc=colour=white:sample_rate=48000:seed=7:duration=35:amplitude=%g", primeLevel),
+		"-ac", "2", "-c:a", "pcm_f32le", noise).CombinedOutput(); err != nil {
+		return 0, fmt.Errorf("noise file: %w (%s)", err, bytes.TrimSpace(out))
+	}
+	defer os.Remove(noise)
+
+	notifyPlayback(true)
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+	start := time.Now()
+	cmd := makePipeWireCmd(noise, 0, 1, 0)
+	if err := cmd.Start(); err != nil {
+		return 0, err
+	}
+	defer func() { killCmd(cmd); cmd.Wait() }()
+
+	// The multiroom server takes up to two seconds to join, plus the delay itself.
+	wait, previous := 5*time.Second, -1
+	for {
+		select {
+		case <-ctx.Done():
+			return 0, errors.New("no steady result")
+		case <-time.After(wait):
+		}
+		wait = 500 * time.Millisecond
+		delay, score, err := measureDelay(ctx, noise, start, 1, primeCaptureSec)
+		if err != nil {
+			logDebugf("[sync] calibration: %v", err)
+			continue
+		}
+		logDebugf("[sync] calibration: %d ms (score %.2f)", delay, score)
+		if previous >= 0 && abs(delay-previous) <= syncAgreeMs/2 {
+			setAutoDelay(delay)
+			return delay, nil
+		}
+		previous = delay
+	}
+}
+
+// stopPrime clears the way for a song.
+func stopPrime() {
+	primeMu.Lock()
+	cancel, done := primeCancel, primeDone
+	primeMu.Unlock()
+	if cancel != nil {
+		cancel()
+		<-done
+	}
+}
+
+func measureDelay(ctx context.Context, filename string, songStart time.Time, pitch float64, seconds int) (int, float64, error) {
 	sink := micMonitorSink()
 	if sink == "balena-sound.input" {
 		return 0, 0, errors.New("no hardware sink to listen to")
 	}
-	rec, recStart, err := captureMonitor(ctx, sink)
+	rec, recStart, err := captureMonitor(ctx, sink, seconds)
 	if err != nil {
 		return 0, 0, err
 	}
 	// Where the song clock was when the recording began. The speakers are at or behind it.
 	clock := recStart.Sub(songStart).Seconds()
 	refStart := math.Max(0, clock-syncMaxDelaySec)
-	ref, err := decodeSection(ctx, filename, refStart, clock-refStart+syncCaptureSec+0.5)
+	ref, err := decodeSection(ctx, filename, refStart, clock-refStart+float64(seconds)+0.5)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -129,10 +279,10 @@ func measureDelay(ctx context.Context, filename string, songStart time.Time, pit
 }
 
 // captureMonitor records what the sink plays and works out when the first sample was played.
-func captureMonitor(ctx context.Context, sink string) ([]float64, time.Time, error) {
-	ctx, cancel := context.WithTimeout(ctx, (syncCaptureSec+5)*time.Second)
+func captureMonitor(ctx context.Context, sink string, seconds int) ([]float64, time.Time, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds+5)*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "parec", "--device="+sink+".monitor", "--format=s16le",
+	cmd := exec.CommandContext(ctx, "parec", "--device="+sink+".monitor", "--format=float32le",
 		"--rate="+strconv.Itoa(syncRate), "--channels=1", "--latency-msec=40", "--raw",
 		"--client-name=karaoke-sync")
 	out, err := cmd.StdoutPipe()
@@ -144,7 +294,7 @@ func captureMonitor(ctx context.Context, sink string) ([]float64, time.Time, err
 	}
 	defer func() { cmd.Process.Kill(); cmd.Wait() }()
 
-	want := syncCaptureSec * syncRate * 2
+	want := seconds * syncRate * 4
 	buf := make([]byte, 0, want)
 	chunk := make([]byte, 4096)
 	var start time.Time
@@ -153,7 +303,7 @@ func captureMonitor(ctx context.Context, sink string) ([]float64, time.Time, err
 		if n > 0 {
 			buf = append(buf, chunk[:n]...)
 			// Chunks only ever arrive late, so the earliest estimate is the best one.
-			est := time.Now().Add(-time.Duration(len(buf)/2) * time.Second / syncRate)
+			est := time.Now().Add(-time.Duration(len(buf)/4) * time.Second / syncRate)
 			if start.IsZero() || est.Before(start) {
 				start = est
 			}
@@ -168,7 +318,7 @@ func captureMonitor(ctx context.Context, sink string) ([]float64, time.Time, err
 func decodeSection(ctx context.Context, filename string, from, length float64) ([]float64, error) {
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
 		"-ss", fmt.Sprintf("%.3f", from), "-t", fmt.Sprintf("%.3f", length), "-i", filename,
-		"-vn", "-ac", "1", "-ar", strconv.Itoa(syncRate), "-f", "s16le", "-")
+		"-vn", "-ac", "1", "-ar", strconv.Itoa(syncRate), "-f", "f32le", "-")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -183,10 +333,12 @@ func decodeSection(ctx context.Context, filename string, from, length float64) (
 	return samples(b), readErr
 }
 
+// samples decodes 32-bit floats, scaled to the 16-bit range. Float keeps the very quiet
+// calibration noise intact.
 func samples(b []byte) []float64 {
-	s := make([]float64, len(b)/2)
+	s := make([]float64, len(b)/4)
 	for i := range s {
-		s[i] = float64(int16(binary.LittleEndian.Uint16(b[2*i:])))
+		s[i] = 32768 * float64(math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:])))
 	}
 	return s
 }
