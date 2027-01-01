@@ -152,20 +152,59 @@ const video   = document.getElementById('player');
 const waiting = document.getElementById('waiting');
 let playing = false;
 let waitingShowTimer, retryTimer;
-let lastPlayPositionMs = 0; // updated by pollStatus; used to seek on connect
+let songClockStart = null;  // performance.now() at song position 0, from pollStatus
+let songClockJob = null;
 let currentJobId = null;
 let loadingJobId = null;
-let syncOffsetMs = 0;
+let videoDelayMs = 0;       // measured speaker delay plus the manual trim
 
-function targetVideoSeconds(positionMs) {
-  const videoDelayMs = currentMode === 'local' ? Math.max(0, syncOffsetMs) : 0;
-  return Math.max(0, (positionMs - videoDelayMs) / 1000);
+// Where the video should be right now. In speaker mode it follows what the room hears.
+// Negative means the speakers have not reached the start of the song yet.
+function targetVideoSeconds() {
+  if (songClockStart === null) return 0;
+  return (performance.now() - songClockStart - (currentMode === 'local' ? videoDelayMs : 0)) / 1000;
 }
 
+// Polls are 2 s apart and each carries some network delay, so run a local clock and only
+// nudge it. A big jump (new song, tab was asleep) is taken as is.
+function updateSongClock(jobId, positionMs, sentAt) {
+  const now = performance.now();
+  const start = now - positionMs - (now - sentAt) / 2;
+  if (songClockJob !== jobId || songClockStart === null || Math.abs(start - songClockStart) > 300) {
+    songClockStart = start;
+    songClockJob = jobId;
+  } else {
+    songClockStart += (start - songClockStart) * 0.2;
+  }
+}
+
+let heldForStart = false;
 function applyVideoSync() {
-  if (!playing || !Number.isFinite(video.duration)) return;
-  const target = Math.min(targetVideoSeconds(lastPlayPositionMs), Math.max(0, video.duration - 0.5));
-  if (Math.abs(video.currentTime - target) > 0.45) video.currentTime = target;
+  if (!playing || songClockJob !== currentJobId || !Number.isFinite(video.duration)) return;
+  const target = targetVideoSeconds();
+  if (target < 0) {
+    // Wait on the first frame until the speakers start.
+    if (!video.paused) video.pause();
+    if (video.currentTime > 0.05) video.currentTime = 0;
+    heldForStart = true;
+    return;
+  }
+  if (heldForStart) {
+    heldForStart = false;
+    video.play().catch(()=>{});
+  }
+  if (video.seeking || video.ended || target >= video.duration - 0.3) { video.playbackRate = 1; return; }
+  const error = target - video.currentTime; // positive: video is behind
+  if (currentMode !== 'local') {
+    // The browser plays the sound here, so never bend its speed.
+    video.playbackRate = 1;
+    if (Math.abs(error) > 0.45) video.currentTime = target;
+  } else if (Math.abs(error) > 1) {
+    video.playbackRate = 1;
+    video.currentTime = target;
+  } else {
+    video.playbackRate = Math.abs(error) < 0.03 ? 1 : 1 + Math.max(-0.15, Math.min(0.15, error * 0.6));
+  }
 }
 
 function startStream(jobId) {
@@ -175,14 +214,16 @@ function startStream(jobId) {
   clearTimeout(retryTimer);
 
   playing = false;
+  heldForStart = false;
   currentJobId = jobId;
   video.muted = currentMode !== 'stream';
   video.src = `/stream/current?job=${encodeURIComponent(jobId)}`;
   video.load();
 
   video.onloadedmetadata = ()=>{
-    if (lastPlayPositionMs > 3000 && Number.isFinite(video.duration)) {
-      video.currentTime = Math.min(targetVideoSeconds(lastPlayPositionMs), Math.max(0, video.duration - 1));
+    const target = targetVideoSeconds();
+    if (songClockJob === jobId && target > 1 && Number.isFinite(video.duration)) {
+      video.currentTime = Math.min(target, Math.max(0, video.duration - 1));
     }
     video.play().catch(()=>{});
   };
@@ -213,11 +254,11 @@ function onStreamError() {
 // ── Status polling ────────────────────────────────────────────────────────────
 let countdownTimer;
 function pollStatus() {
+  const sentAt = performance.now();
   fetch('/api/data').then(r=>r.json()).then(d=>{
-    lastPlayPositionMs = d.play_position_ms || 0;
-    syncOffsetMs = d.sync_offset_ms || 0;
+    if (d.state === 'playing' && d.now_playing) updateSongClock(d.now_playing.id, d.play_position_ms || 0, sentAt);
+    videoDelayMs = (d.audio_delay_ms || 0) + (d.sync_offset_ms || 0);
     applyAudioMode(d.audio_mode || 'local');
-    applyVideoSync();
 
     const nuBox = document.getElementById('next-up-box');
     if (d.next_up && (d.now_playing || d.state === 'up_next')) {
@@ -273,6 +314,7 @@ function pollStatus() {
 loadVolume();
 pollStatus();
 setInterval(pollStatus, 2000);
+setInterval(applyVideoSync, 200);
 setInterval(loadVolume, 3000);
 </script>
 </body>

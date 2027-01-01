@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -82,7 +83,8 @@ type APIData struct {
 	UpNextUntil    int64  `json:"up_next_until"`    // unix ms; non-zero only in up_next state
 	PlayPositionMs int64  `json:"play_position_ms"` // ms elapsed since current song started
 	AudioMode      string `json:"audio_mode"`
-	SyncOffsetMs   int    `json:"sync_offset_ms"`
+	SyncOffsetMs   int    `json:"sync_offset_ms"` // manual trim on top of AudioDelayMs; positive delays the video
+	AudioDelayMs   int    `json:"audio_delay_ms"` // measured: how far the speakers run behind PlayPositionMs
 	MicGain        int    `json:"mic_gain"`
 	MicAvailable   bool   `json:"mic_available"`
 }
@@ -154,9 +156,6 @@ var (
 
 // modeChangeCh is signalled when audioMode changes during playback.
 var modeChangeCh = make(chan struct{}, 1)
-
-// syncChangeCh is signalled when A/V sync changes during playback.
-var syncChangeCh = make(chan struct{}, 1)
 
 // skipCh is signalled when the current song should end immediately.
 var skipCh = make(chan struct{}, 1)
@@ -414,6 +413,7 @@ func handleAPIData(w http.ResponseWriter, r *http.Request) {
 		PlayPositionMs: posMs,
 		AudioMode:      mode,
 		SyncOffsetMs:   syncOffsetMs,
+		AudioDelayMs:   autoDelay(),
 		MicGain:        micGain,
 		MicAvailable:   micAvailable,
 	})
@@ -841,25 +841,24 @@ func handleSetMicGain(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleGetSync(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]int{"sync_offset_ms": syncOffset()})
+	writeJSON(w, map[string]int{"sync_offset_ms": syncOffset(), "audio_delay_ms": autoDelay()})
 }
-
 func handleSetSync(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		OffsetMs int `json:"offset_ms"`
 	}
-	json.NewDecoder(r.Body).Decode(&body)
-	if body.OffsetMs < -2000 || body.OffsetMs > 2000 {
-		http.Error(w, "offset_ms must be -2000 to +2000", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid JSON", http.StatusBadRequest)
 		return
 	}
-	rounded := (body.OffsetMs / 200) * 200
-	configSet("sync_offset_ms", strconv.Itoa(rounded))
-	select {
-	case syncChangeCh <- struct{}{}:
-	default:
+	if abs(body.OffsetMs) > syncTrimLimitMs {
+		http.Error(w, fmt.Sprintf("offset_ms must be -%d to +%d", syncTrimLimitMs, syncTrimLimitMs), http.StatusBadRequest)
+		return
 	}
-	writeJSON(w, map[string]any{"status": "ok", "sync_offset_ms": rounded})
+	// Only the video moves, so the music and the mic keep playing.
+	rounded := (body.OffsetMs / syncTrimRoundToMs) * syncTrimRoundToMs
+	configSet(syncTrimKey, strconv.Itoa(rounded))
+	writeJSON(w, map[string]any{"status": "ok", "sync_offset_ms": rounded, "audio_delay_ms": autoDelay()})
 }
 
 func handleStorageStats(w http.ResponseWriter, r *http.Request) {
@@ -1079,11 +1078,8 @@ func play(filename string, semitones int) {
 	case <-skipCh:
 	default:
 	}
-	select {
-	case <-syncChangeCh:
-	default:
-	}
 
+	cancelSync := func() {} // stops a running delay measurement; guarded by playerMu
 	startSpeakers := func() {
 		playerMu.Lock()
 		defer playerMu.Unlock()
@@ -1091,9 +1087,10 @@ func play(filename string, semitones int) {
 			return
 		}
 		stateMu.Lock()
-		startMs := time.Since(songStartTime).Milliseconds()
+		songStart := songStartTime
 		stateMu.Unlock()
-		cmd := makePipeWireCmd(filename, semitones, pitch, startMs, int64(syncOffset()))
+		startMs := time.Since(songStart).Milliseconds()
+		cmd := makePipeWireCmd(filename, semitones, pitch, startMs)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		if err := cmd.Start(); err != nil {
@@ -1102,6 +1099,9 @@ func play(filename string, semitones int) {
 		}
 		playerCmd = cmd
 		logInfof("[player] speakers on")
+		var ctx context.Context
+		ctx, cancelSync = context.WithCancel(context.Background())
+		go runAutoSync(ctx, filename, songStart, pitch)
 		go func() {
 			err := cmd.Wait()
 			msg := strings.TrimSpace(stderr.String())
@@ -1121,6 +1121,7 @@ func play(filename string, semitones int) {
 		if playerCmd == nil {
 			return
 		}
+		cancelSync()
 		killCmd(playerCmd)
 		playerCmd = nil
 		logInfof("[player] speakers off")
@@ -1152,9 +1153,19 @@ func play(filename string, semitones int) {
 	audioModeMu.RUnlock()
 	defer stopLocalAudio()
 
+	tail := false
 	for {
 		select {
 		case <-end.C:
+			audioModeMu.RLock()
+			mode := audioMode
+			audioModeMu.RUnlock()
+			if mode == "local" && !tail {
+				// The speakers run behind the song clock; let them finish the last seconds.
+				tail = true
+				end.Reset(time.Duration(autoDelay()) * time.Millisecond)
+				continue
+			}
 			return
 		case <-skipCh:
 			return
@@ -1167,44 +1178,20 @@ func play(filename string, semitones int) {
 			} else {
 				stopLocalAudio()
 			}
-		case <-syncChangeCh:
-			audioModeMu.RLock()
-			mode := audioMode
-			audioModeMu.RUnlock()
-			if mode == "local" {
-				stopLocalAudio()
-				startLocalAudio()
-			}
 		}
 	}
 }
 
-func makePipeWireCmd(filename string, semitones int, pitch float64, startMs, syncMs int64) *exec.Cmd {
-	audioDelayMs := int64(0)
-	if syncMs < 0 {
-		audioDelayMs = -syncMs
-	}
-	seekMs := startMs - audioDelayMs
-	if seekMs < 0 {
-		seekMs = 0
-	}
-	initialDelayMs := audioDelayMs - startMs
-	if initialDelayMs < 0 {
-		initialDelayMs = 0
-	}
-
+func makePipeWireCmd(filename string, semitones int, pitch float64, startMs int64) *exec.Cmd {
 	args := []string{"-hide_banner", "-loglevel", "warning", "-nostdin"}
-	if seekMs > 0 {
-		args = append(args, "-ss", fmt.Sprintf("%.3f", float64(seekMs)/1000))
+	if startMs > 0 {
+		args = append(args, "-ss", fmt.Sprintf("%.3f", float64(startMs)/1000))
 	}
 	args = append(args, "-i", filename, "-vn")
 	// Loud lossy tracks decode above 0 dBFS; leave headroom so they do not clip.
 	filters := []string{"volume=-3dB"}
 	if semitones != 0 {
 		filters = append(filters, fmt.Sprintf("rubberband=pitch=%f", pitch))
-	}
-	if initialDelayMs > 0 {
-		filters = append(filters, fmt.Sprintf("adelay=%d:all=1", initialDelayMs))
 	}
 	if len(filters) > 0 {
 		args = append(args, "-af", strings.Join(filters, ","))
@@ -1243,15 +1230,11 @@ func notifyPlayback(playing bool) {
 	}
 }
 
+// syncOffset is the manual trim. It has its own key: the old sync_offset_ms held the whole
+// delay, which is now measured, so reusing it would count the delay twice.
 func syncOffset() int {
-	offset, _ := strconv.Atoi(configGet("sync_offset_ms", envOr("KARAOKE_SYNC_OFFSET_MS", "0")))
-	if offset < -2000 {
-		offset = -2000
-	}
-	if offset > 2000 {
-		offset = 2000
-	}
-	return (offset / 200) * 200
+	offset, _ := strconv.Atoi(configGet(syncTrimKey, envOr("KARAOKE_SYNC_OFFSET_MS", "0")))
+	return max(-syncTrimLimitMs, min(syncTrimLimitMs, offset))
 }
 
 func micGain() int {
