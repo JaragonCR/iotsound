@@ -1,4 +1,50 @@
 - commits:
+    - subject: "feat(karaoke): calibrate the speaker delay at start-up"
+      hash: ca42eda2d5ee987f4c4308eab238fb7beab4ce84
+      body: >
+        The first singer after an install or restart had to sit through the
+        measurement. Karaoke now plays noise at about -54 dBFS peak through the
+        normal path once after every start and measures it from the digital
+        monitor, so the value is ready before the first song. It only runs when
+        no speaker in the group is playing, and stops as soon as a song starts.
+      footer:
+        Change-type: patch
+        change-type: patch
+        Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+        co-authored-by: Claude Opus 5.6 <noreply@anthropic.com>
+      author: JaragonCR
+    - subject: "feat(karaoke): measure the speaker delay and keep the video in sync
+        with it"
+      hash: cb71ca7fd681573d9183e04688e642c3e63f6677
+      body: >
+        The lyrics ran about 2 s ahead of the speakers, which was also the limit
+        of the manual setting, and matching by ear is not precise. Karaoke now
+        records the hardware sink's monitor for 8 s, finds that audio in the
+        song file by cross-correlation and delays the video by the result. Two
+        measurements must agree before it is used, and the value is stored for
+        the next song. Key-changed songs are matched by melody instead of
+        waveform.
+
+
+        The video page runs its own clock and corrects small errors by changing
+        speed slightly instead of ignoring anything under 0.45 s. It waits on
+        the first frame until the speakers start, and the song is no longer cut
+        off before the speakers finish.
+
+
+        The manual setting is now a correction on top, in 50 ms steps up to 5 s,
+        and no longer restarts the music and the mic. It uses a new key, so old
+        offsets reset to 0.
+      footer:
+        Change-type: minor
+        change-type: minor
+        Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+        co-authored-by: Claude Opus 5.6 <noreply@anthropic.com>
+      author: JaragonCR
+  version: 5.3.0
+  title: ""
+  date: 2027-01-01T18:09:55.814Z
+- commits:
     - subject: "docs: require merge commits and record the 5.2.2 device tests"
       hash: 4de909122701332281ccba09e98c23cd9dc7591b
       body: >

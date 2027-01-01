@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/).
 Releases are automated by [Versionist](https://github.com/product-os/versionist).
 
+# v5.3.0
+## (2027-01-01)
+
+* feat(karaoke): calibrate the speaker delay at start-up [JaragonCR]
+* feat(karaoke): measure the speaker delay and keep the video in sync with it [JaragonCR]
+
 # v5.2.2
 ## (2027-01-01)
 
