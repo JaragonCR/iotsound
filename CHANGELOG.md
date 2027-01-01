@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/).
 Releases are automated by [Versionist](https://github.com/product-os/versionist).
 
+# v5.2.2
+## (2027-01-01)
+
+* docs: require merge commits and record the 5.2.2 device tests [JaragonCR]
+* fix: karaoke audio and queueing, multiroom and Soloist resilience, dependency and security updates (#64) [JaragonCR]
+
 # v5.2.1
 ## (2026-11-13)
 

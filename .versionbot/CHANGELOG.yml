@@ -1,4 +1,78 @@
 - commits:
+    - subject: "docs: require merge commits and record the 5.2.2 device tests"
+      hash: 4de909122701332281ccba09e98c23cd9dc7591b
+      body: >
+        The guides said to squash-merge, but Flowzone rejects a squash merge and
+        skips the release. Also records the December 31 device validation of
+        #64.
+      footer:
+        Change-type: patch
+        change-type: patch
+        Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+        co-authored-by: Claude Opus 5.6 <noreply@anthropic.com>
+      author: JaragonCR
+    - subject: "fix: karaoke audio and queueing, multiroom and Soloist resilience,
+        dependency and security updates (#64)"
+      hash: 9eed50c7013e6f1dfde522567d43c0a8790e5cb5
+      body: >
+        Karaoke fixes from live testing, multiroom and Soloist resilience, and a
+        full dependency and security pass. Tested on the Pi 4 and Pi 3.
+
+
+        * fix(multiroom): hold active stream and target when sound-supervisor is
+        unreachable
+
+        * fix(spotify): bound Soloist install timeouts, ship GPL notice and
+        guard cleanup
+
+        * feat(karaoke): route live mic directly to hardware sink and add singer
+        mic volume
+
+        * build(deps): bump npm from 12.2.2 to 12.2.3
+
+        * build(deps): bump balena-sdk from 23.2.24 to 23.2.32
+
+        * build(deps): bump modernc.org/sqlite from 1.62.0 to 1.63.0
+
+        * build(deps): bump go-librespot cache-bust to 2026-11-29 and sync
+        DEPENDENCIES.md
+
+        * fix(karaoke): download full quality audio and solve YouTube JS
+        challenges
+
+        * fix(karaoke): clear the search after queueing a song and honour Add
+        anyway
+
+        * build(deps): bump axios from 1.21.1 to 1.23.0
+
+        * build(deps): bump balena-sdk from 23.2.32 to 23.4.2
+
+        * build(deps): bump typescript from 7.0.2 to 7.1.2
+
+        * build(deps): fix npm audit findings in transitive packages
+
+        * build(deps): bump modernc.org/sqlite from 1.63.0 to 1.64.0
+
+        * build(deps): bump @types/node from 26.6.6 to 26.6.12
+
+        * build(deps): rebuild go-librespot from upstream as of 2026-12-31
+
+        * build(deps): bump shairport-sync from 5.6.3 to 5.9
+
+        * build(deps): bump Alpine from 3.24 to 3.25 in audio, hostname and
+        bluetooth
+
+        * docs(deps): regenerate the dependency table
+      footer:
+        Change-type: patch
+        change-type: patch
+        Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+        co-authored-by: Claude Opus 5.6 <noreply@anthropic.com>
+      author: JaragonCR
+  version: 5.2.2
+  title: ""
+  date: 2027-01-01T17:27:15.957Z
+- commits:
     - subject: "fix(supervisor): restart AirPlay too when PulseAudio is replaced
         underneath it"
       hash: ddea2fc6fed388cf4f06eeb0d0b2c160ed15b47a
