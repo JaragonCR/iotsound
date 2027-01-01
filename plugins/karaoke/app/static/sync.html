@@ -36,25 +36,26 @@
 <body>
 <div class="top">
   <a href="/singer-stream">← Singer View</a>
-  <span class="pill">200 ms steps</span>
+  <span class="pill">50 ms steps</span>
 </div>
 
 <h1>Audio Sync</h1>
-<p>Use this only when the room speakers do not line up with the singer video. Changes apply live while a song is playing.</p>
+<p>The speaker delay is measured automatically during each song and the video follows it. Use this only for a small correction, for example if your TV is slow. The music keeps playing while you adjust.</p>
 
 <div class="card">
+  <div class="status" id="auto" style="margin:0"></div>
   <div class="value" id="value">0 ms</div>
   <div class="meaning" id="meaning">Audio and video aligned</div>
   <div class="grid">
-    <button class="primary" onclick="step(200)">Audio Faster<br><span style="font-size:.78rem;font-weight:600">delay video</span></button>
-    <button class="accent" onclick="step(-200)">Audio Slower<br><span style="font-size:.78rem;font-weight:600">delay audio</span></button>
+    <button class="primary" onclick="step(50)">Video later<br><span style="font-size:.78rem;font-weight:600">lyrics come too early</span></button>
+    <button class="accent" onclick="step(-50)">Video sooner<br><span style="font-size:.78rem;font-weight:600">lyrics come too late</span></button>
   </div>
   <div class="presets">
-    <button class="secondary" onclick="setOffset(-2000)">-2.0s</button>
-    <button class="secondary" onclick="setOffset(-1000)">-1.0s</button>
+    <button class="secondary" onclick="step(-500)">-0.5s</button>
+    <button class="secondary" onclick="step(-200)">-0.2s</button>
     <button class="danger" onclick="setOffset(0)">Reset</button>
-    <button class="secondary" onclick="setOffset(1000)">+1.0s</button>
-    <button class="secondary" onclick="setOffset(2000)">+2.0s</button>
+    <button class="secondary" onclick="step(200)">+0.2s</button>
+    <button class="secondary" onclick="step(500)">+0.5s</button>
   </div>
   <div class="status" id="status"></div>
 </div>
@@ -66,14 +67,14 @@ const meaning = document.getElementById('meaning');
 const statusEl = document.getElementById('status');
 
 function clamp(v) {
-  return Math.max(-2000, Math.min(2000, Math.round(v / 200) * 200));
+  return Math.max(-5000, Math.min(5000, Math.round(v / 50) * 50));
 }
 
 function render() {
   value.textContent = `${offset > 0 ? '+' : ''}${offset} ms`;
-  if (offset > 0) meaning.textContent = `Video delayed by ${offset} ms`;
-  else if (offset < 0) meaning.textContent = `Speaker audio delayed by ${Math.abs(offset)} ms`;
-  else meaning.textContent = 'Audio and video aligned';
+  if (offset > 0) meaning.textContent = `Video ${offset} ms later than measured`;
+  else if (offset < 0) meaning.textContent = `Video ${-offset} ms sooner than measured`;
+  else meaning.textContent = 'No correction';
 }
 
 function setOffset(v) {
@@ -101,12 +102,16 @@ function step(delta) {
   setOffset(offset + delta);
 }
 
-fetch('/api/sync').then(r => r.json()).then(d => {
-  offset = clamp(d.sync_offset_ms || 0);
-  render();
-}).catch(() => {
-  statusEl.textContent = 'Could not load current sync';
-});
+function load(first) {
+  fetch('/api/sync').then(r => r.json()).then(d => {
+    document.getElementById('auto').textContent = `Speaker delay: ${((d.audio_delay_ms || 0) / 1000).toFixed(2)} s`;
+    if (first) { offset = clamp(d.sync_offset_ms || 0); render(); }
+  }).catch(() => {
+    if (first) statusEl.textContent = 'Could not load current sync';
+  });
+}
+load(true);
+setInterval(() => load(false), 3000);
 </script>
 </body>
 </html>
