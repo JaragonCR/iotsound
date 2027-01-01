@@ -76,6 +76,23 @@ Same two devices: Raspberry Pi 4 with a DAC HAT, Raspberry Pi 3 on the 3.5mm jac
 
 ---
 
+## v5.2.2 validation (December 31, 2026)
+
+Raspberry Pi 4 with a DAC HAT and Raspberry Pi 3, both on Wi-Fi. Same code as #64.
+
+| Area | Result | Notes |
+|---|---|---|
+| Alpine 3.25 / PipeWire 1.6.12 / WirePlumber 0.5.19 | ✔ Confirmed by ear | |
+| Karaoke playback and live mic | ✔ Confirmed on the Pi 4 | Lyrics video ran about 2 s ahead of the speakers and needed the manual sync setting |
+| Karaoke queue database (sqlite 1.64.0) | ✔ History kept across the update | |
+| Spotify Connect | ✔ Confirmed | |
+| AirPlay (shairport-sync 5.9) | ✔ Confirmed from an Apple device | |
+| Bluetooth (BlueZ 5.88) | ✔ Confirmed on the Pi 4 | Off on the Pi 3 |
+| Multiroom, two devices | ✔ Confirmed | |
+| Soloist cache in RAM on a 1 GB Pi 3 | ✔ Running | Forced with `SOUND_SPOTIFY_SOLOIST_CACHE=ram` |
+
+---
+
 ## Help wanted
 
 We only have two devices available for testing. If you can validate IoTSound on any of the untested hardware or scenarios above, please comment on [this issue](https://github.com/JaragonCR/iotsound/issues) with your findings.

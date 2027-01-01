@@ -63,7 +63,7 @@ Before scanning the entire repository, read these compact architecture documents
   - **Device 1:** `554b996` (`wispy-road`) — Raspberry Pi 4 (`raspberrypi4-64`).
   - **Device 2:** `a1d8943` (`pretty-apple`) — Raspberry Pi 3 (`raspberrypi3-64`).
 - **Development & Release Workflow:**
-  - Always work on a feature/fix branch, create clean commits, validate on local devices using `balena-cli` (`balena push g_jorge_aragon/sound`), open a PR against `master`, and squash-merge after verification.
+  - Always work on a feature/fix branch, create clean commits, validate on local devices using `balena-cli` (`balena push g_jorge_aragon/sound`), open a PR against `master`, and merge with a **merge commit** after verification. Do not squash or rebase: Flowzone rejects a merge whose parents do not include the PR head, and then no version is released (seen on #64).
   - **Versionist Requirement:** Every commit in a PR **must** end with a `Change-type: patch` (or `minor` / `major`) trailer in the commit footer.
 
 ---
